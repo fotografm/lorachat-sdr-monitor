@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{HOST}} lorachat rx</title>
+<style>
+:root {
+    --bg: #000;
+    --white: #fff;
+    --green: #50ff50;
+    --amber: #ffc83c;
+    --red: #ff2828;
+    --grey: #8a8a8a;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { background: var(--bg); }
+body {
+    color: var(--white);
+    font: 15px/1.35 "DejaVu Sans Mono", Consolas, "Courier New", monospace;
+    height: calc(100dvh / var(--pz, 1));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.bar {
+    background: var(--green);
+    color: #000;
+    font-weight: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 1px 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+}
+#title { padding: 0; background: var(--bg); }
+#title .host { color: #66dd66; font-weight: bold; font-size: 18px; letter-spacing: 1px; padding: 0 6px; }
+#title .name { color: var(--red); font-weight: bold; padding: 0 6px 0 0; }
+#title .rest { background: var(--green); color: #000; flex: 1; padding: 1px 6px; overflow: hidden; text-overflow: ellipsis; }
+#mode {
+    background: var(--bg); color: var(--green); border: 1px solid var(--green);
+    font: inherit; font-weight: bold; padding: 1px 8px; margin: 0 6px; cursor: pointer; flex: none;
+}
+#mode.all { color: var(--amber); border-color: var(--amber); }
+
+#log {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 6px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    -webkit-overflow-scrolling: touch;
+}
+#log.m5only .other { display: none; }
+.msg { padding: 1px 0; }
+.rx  { color: var(--white); font-weight: bold; }
+.sub { color: var(--amber); font-weight: normal; padding-left: 5ch; }
+.other { color: var(--grey); padding: 1px 0; }
+.other .sub { color: #6a6a6a; }
+.other .bad { color: #c05050; }
+.day { color: var(--amber); text-align: center; margin: 6px 0; }
+.pos a { color: var(--amber); text-decoration: underline; }
+#divider {
+    color: var(--amber);
+    white-space: nowrap;
+    overflow: hidden;
+    padding: 0 6px;
+    flex: none;
+}
+</style>
+</head>
+<body>
+
+<div id="title" class="bar">
+    <span class="host">{{HOST}}</span><span class="name">lorachat</span><span class="rest" id="titletext">LoRa simple chat, receive only ({{HOST}})</span><button id="mode" type="button">M5 chat only</button>
+</div>
+
+<div id="log" class="m5only"></div>
+
+<div id="divider">--</div>
+<div id="status" class="bar"><span id="stleft">connecting&#8230;</span></div>
+
+<script>
+'use strict';
+const h = window.location.hostname;
+const logEl = document.getElementById('log');
+const modeEl = document.getElementById('mode');
+const stLeft = document.getElementById('stleft');
+const MAP = `http://${h}:{{MAP_PORT}}/`;
+
+let ws = null;
+let state = {};
+let num = 0;
+let byId = {};
+let lastDay = null;
+let showAll = localStorage.getItem('lorachat-rx-all') === '1';
+
+function esc(s) {
+    return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+function atBottom() { return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40; }
+
+function applyMode() {
+    logEl.classList.toggle('m5only', !showAll);
+    modeEl.classList.toggle('all', showAll);
+    modeEl.textContent = showAll ? 'All frames' : 'M5 chat only';
+    modeEl.title = showAll ? 'Showing every decoded LoRa frame. Click to show only M5 chat.'
+                           : 'Showing only M5 LoRa app chat. Click to show every decoded frame.';
+    logEl.scrollTop = logEl.scrollHeight;
+    drawStatus();
+}
+modeEl.onclick = () => {
+    showAll = !showAll;
+    localStorage.setItem('lorachat-rx-all', showAll ? '1' : '0');
+    applyMode();
+};
+
+function add(html, cls) {
+    const stick = atBottom();
+    const d = document.createElement('div');
+    d.className = cls;
+    d.innerHTML = html;
+    logEl.appendChild(d);
+    while (logEl.childElementCount > 3000) logEl.removeChild(logEl.firstChild);
+    if (stick) logEl.scrollTop = logEl.scrollHeight;
+}
+
+function radio(ev) {
+    const p = [];
+    if (ev.snr != null) p.push(`SNR ${ev.snr} dB`);
+    if (ev.level != null) p.push(`level ${ev.level} dB`);
+    if (ev.sf != null) p.push(`SF${Math.abs(ev.sf)}${ev.inv || ev.sf < 0 ? ' inverted' : ''}`);
+    if (ev.off_hz != null) p.push(`${ev.off_hz >= 0 ? '+' : ''}${(ev.off_hz / 1000).toFixed(1)} kHz`);
+    return p.join('  ');
+}
+
+function syncName(s) {
+    if (s == null) return 'sync ?';
+    const x = '0x' + s.toString(16).padStart(2, '0').toUpperCase();
+    const known = {0x34: 'M5/LoRaWAN', 0x12: 'Reticulum/MeshCore/private', 0x2B: 'Meshtastic'}[s];
+    return `sync ${x}${known ? ' (' + known + ')' : ''}`;
+}
+
+function showEvent(ev) {
+    if (ev.date !== lastDay) {
+        lastDay = ev.date;
+        add(`&#9472;&#9472; ${esc(ev.date)} &#9472;&#9472;`, 'day');
+    }
+    if (ev.kind === 'other') {
+        const crc = ev.crc === 1 ? 'CRC ok' : ev.crc === 0 ? '<span class="bad">CRC bad</span>' : 'no CRC';
+        let html = `     ${esc(ev.time)} ? ${ev.len} B  ${esc(syncName(ev.sync))}  ${ev.cr ? 'CR4/' + ev.cr + '  ' : ''}${crc}`;
+        if (ev.len) html += `<div class="sub">${esc(ev.text)}</div><div class="sub">${esc(ev.hex.replace(/(..)/g, '$1 ').trim())}</div>`;
+        html += `<div class="sub">${esc(radio(ev))}</div>`;
+        add(html, 'other');
+        return;
+    }
+    if (ev.kind === 'bad') return;
+    num += 1;
+    const n = num;
+    if (ev.id) byId[ev.id] = {num: n, nick: ev.nick, text: ev.text};
+    const nb = ('#' + n).padEnd(5);
+    let html = `${nb}${esc(ev.time)} &lt;${esc(ev.nick)}&gt; ${esc(ev.text)}`;
+    if (ev.pos) html += ` <span class="pos"><a href="${MAP}#${ev.pos.lat},${ev.pos.lon}" target="_blank">[map]</a></span>`;
+    if (ev.reply) {
+        const r = byId[ev.reply] || ev.reply_to;
+        const rt = r ? (r.num ? `#${r.num} ` : '') + `${r.nick}: ${r.text}` : `?${ev.reply}`;
+        html += `<div class="sub">re ${esc(rt)}</div>`;
+    }
+    const rd = ev.rssi != null ? `${ev.rssi} dBm  SNR ${ev.snr} dB` : radio(ev);
+    html += `<div class="sub">${esc(rd)}</div>`;
+    add(html, 'msg rx');
+}
+
+function drawDivider() {
+    const s = state;
+    let t = `-- 869.525 125k RX only -- `;
+    t += s.feed ? 'SDR feed OK ' : `SDR FEED DOWN${s.feed_err ? ': ' + s.feed_err : ''} `;
+    t += `-- M5 ${s.m5 || 0} other ${s.other || 0} CRC bad ${s.crc_bad || 0} noise ${s.noise || 0} `;
+    if (s.last_snr != null) t += `-- last SNR ${s.last_snr} dB `;
+    if (s.dropped) t += `-- decoder dropped ${s.dropped} `;
+    document.getElementById('divider').textContent = t + '-'.repeat(200);
+}
+
+function drawStatus(text) {
+    stLeft.textContent = text || (showAll
+        ? 'Receive only. All frames: every LoRa frame decoded at 869.525 MHz 125 kHz, SF7-12, any sync word, CRC ok, or CRC bad above the SF\'s noise limit.'
+        : 'Receive only. M5 chat only: frames in the M5 LoRa app format (sync 0x34, CRC ok).');
+}
+
+function connect() {
+    ws = new WebSocket(`ws://${h}:{{CHAT_PORT}}/ws`);
+    ws.onopen = () => drawStatus();
+    ws.onmessage = e => {
+        const m = JSON.parse(e.data);
+        if (m.type === 'hello') {
+            logEl.innerHTML = ''; num = 0; byId = {}; lastDay = null;
+            state = m.state;
+            m.history.forEach(showEvent);
+            logEl.scrollTop = logEl.scrollHeight;
+            drawDivider();
+        } else if (m.type === 'event') {
+            showEvent(m.event);
+        } else if (m.type === 'state') {
+            state = m.state; drawDivider();
+        }
+    };
+    ws.onclose = () => {
+        drawStatus('Service not reachable, retrying…');
+        setTimeout(connect, 3000);
+    };
+}
+applyMode();
+connect();
+</script>
+<script src="/textsize.js"></script>
+</body>
+</html>

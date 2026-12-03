@@ -1,0 +1,16 @@
+[Unit]
+Description=lorachat-sdr-monitor: passive CardputerZero LoRa chat monitor (SDR IQ -> lorarx -> web chat, map, GPX)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/lorachat-sdr-monitor/lorachat_rxd.py
+Environment=PYTHONUNBUFFERED=1
+Environment=LORACHAT_WEB=/opt/lorachat-sdr-monitor/web
+# LORACHAT_IQ_ALLOW (required) and optional overrides live here:
+EnvironmentFile=-/etc/default/lorachat-rxd
+StateDirectory=lorachat
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+# /etc/default/lorachat-rxd - settings for lorachat-rxd (edit with: nano /etc/default/lorachat-rxd)
+# then: systemctl restart lorachat-rxd
+
+# IP address of the OpenWebRX+ host running iq-push (comma separated if more than one). Required.
+LORACHAT_IQ_ALLOW=@ALLOW@
+
+# Optional overrides (defaults shown):
+# LORACHAT_IQ_PORT=5127
+# LORACHAT_LORARX=/usr/bin/lorarx          (default: lorarx found on the PATH)
+# LORACHAT_DATA=/var/lib/lorachat
+# LORACHAT_LANDING_PORT=80
+# LORACHAT_MAP_PORT=8081
+# LORACHAT_CHAT_PORT=8082
+# LORACHAT_HOST=                           (name shown on the pages; default: hostname up to the first "-")

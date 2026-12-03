@@ -1,0 +1,20 @@
+[Unit]
+Description=iq-push - read-only copy of the OpenWebRX+ rtl_connector IQ stream to lorachat-sdr-monitor
+After=network-online.target openwebrx.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/iq-push.py @DESTS@
+Restart=always
+RestartSec=10
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CPUQuota=25%
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
