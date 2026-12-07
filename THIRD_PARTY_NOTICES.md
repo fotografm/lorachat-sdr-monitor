@@ -41,3 +41,13 @@ The monitor uses these packages from the distribution (not included): aiohttp
 The map page loads Leaflet 1.9.4 (BSD-2-Clause) from cdnjs in the browser and
 shows map tiles from OpenStreetMap (data (c) OpenStreetMap contributors, ODbL;
 attribution shown on the map). Neither is included.
+
+### lorarx/lorarx-sf12-stall-fix.patch
+
+A patch to `lorarx.c` (source of 2026-09-25 from
+<http://oe5dxl.hamspirit.at:8025/aprs/c/>) that fixes SF12 decoding stopping
+after a few hours. As a modification of lorarx it is licensed
+**GPL-2.0-or-later**, like lorarx itself, not under this project's MIT
+License. It contains only the changed lines; lorarx itself is still not
+included.
+

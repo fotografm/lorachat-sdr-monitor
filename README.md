@@ -153,17 +153,62 @@ tar xzf lsm.tgz && cd lorachat-sdr-monitor-main
 
 ### 4.1 lorarx on the monitor host
 
-The OpenWebRX+ host normally already has it: the OpenWebRX+ package
-`dxlaprs-lora` installs `/usr/bin/lorarx` (check with `which lorarx`). Copy
-that binary to the monitor host, for example:
+> **⚠ Stock lorarx stops decoding SF12 after a few hours.** The lorarx in
+> the OpenWebRX+ package `dxlaprs-lora`, and the upstream source of
+> 2026-09-25, have a bug: after typically 3-6 hours the SF12 demodulator
+> stops for good. The process keeps running and SF7-SF11 keep decoding, so
+> nothing looks wrong, but CardputerZero messages and beacons (SF12) are no
+> longer received. A restart only helps for a few more hours. **Build the
+> patched lorarx below** instead of copying the stock binary.
+
+**Patched lorarx (recommended).** Build it on the monitor host (Debian 13,
+`apt install gcc wget patch`). The patch is in this repository,
+[`lorarx/lorarx-sf12-stall-fix.patch`](lorarx/lorarx-sf12-stall-fix.patch).
+From the repository folder:
+
+```
+mkdir lrx && cd lrx
+for f in lorarx.c loraprotocols.c loraprotocols.h osi.c osi.h osic.c osic.h \
+  udp.c udp.h aprsstr.c aprsstr.h tcp.c tcp.h X2C.h mlib.h; do
+  wget -q http://oe5dxl.hamspirit.at:8025/aprs/c/$f; done
+patch lorarx.c < ../lorarx/lorarx-sf12-stall-fix.patch
+gcc -O3 -w -I. -o lorarx lorarx.c loraprotocols.c osi.c osic.c udp.c aprsstr.c tcp.c -lm
+install -m 755 lorarx /usr/local/bin/lorarx
+```
+
+The source comes from OE5DXL's server, which has the current lorarx; the
+GitHub copy (oe5hpm/dxlAPRS) is older and lacks options this monitor uses
+(`-j`, `-K`). The patch is against the source of 2026-09-25: if `patch`
+reports a failed hunk, upstream has changed, and the two changes below can be
+made by hand.
+
+What the patch changes:
+
+- lorarx keeps the filtered samples in a ring buffer of 8192 samples, filled
+  about 2048 at a time, and a demodulator waits until "enough" new samples are
+  there. For SF12 (4096-sample chirps) the step after the reverse chirps can
+  be larger than about 6144 samples: the fill count then wraps past it and the
+  wait never ends. That demodulator slot is dead, and once all its collision
+  slots have died, SF12 is deaf.
+- **Fix A:** the oversized step comes from one branch (the "best of the 2
+  reverse chirps") using the raw FFT bin (0…4096) instead of the wrapped
+  offset (±2048): it now uses `freqmod()`, as the rest of the code does.
+- **Fix B:** the ring buffer is 32768 samples instead of 8192, so even a large
+  step can no longer be skipped over.
+
+Tested by replaying a full-night IQ recording in which the stock lorarx went
+deaf on SF12: the patched build decoded the whole night (about 700 SF12
+frames) without stalling, and it has run on a live monitor since without a
+stall.
+
+**Stock lorarx (not recommended).** The OpenWebRX+ host normally already has
+it: the package `dxlaprs-lora` installs `/usr/bin/lorarx` (check with
+`which lorarx`). Copying it works, but SF12 will stop after a few hours:
 
 ```
 scp root@<openwebrx-host>:/usr/bin/lorarx /usr/local/bin/lorarx
 chmod 755 /usr/local/bin/lorarx
 ```
-
-If the two hosts have different architectures, build it from source instead:
-<https://github.com/oe5hpm/dxlAPRS> (`src/lorarx.c`).
 
 ### 4.2 The monitor (on the monitor host, as root)
 
@@ -340,6 +385,7 @@ and a 2-core Debian 13 LXC container:
 | Divider shows `decoder dropped` | The monitor's CPU is too slow for lorarx. |
 | No M5 messages, but "other" frames arrive | Nobody is sending, or they are out of range. Try a message or a position beacon from the CardputerZero nearby. |
 | Service won't start: `lorarx not found` | See [4.1](#41-lorarx-on-the-monitor-host). |
+| SF12 frames (M5 messages, beacons, LoRaWAN downlinks) stop after some hours, SF7-11 still arrive | Stock lorarx bug: install the patched lorarx, see [4.1](#41-lorarx-on-the-monitor-host). |
 
 ## 11. Repository layout
 
@@ -359,6 +405,8 @@ monitor/
     chat.html             :8082, read-only, M5 chat only / All frames button
     map.html              :8081, from lorachat
     textsize.js           page text size control, from lorachat
+lorarx/
+  lorarx-sf12-stall-fix.patch   fix for the stock lorarx SF12 stall (GPL-2.0-or-later)
 ```
 
 ## 12. Licence
@@ -366,7 +414,8 @@ monitor/
 This project is released under the MIT License, see [LICENSE](LICENSE).
 
 `lorarx` (dxlAPRS, GPL-2.0-or-later) is **not** included. It runs as a
-separate program. Details of everything this project builds on are in
+separate program. The patch in `lorarx/` changes lorarx and is therefore
+GPL-2.0-or-later as well, not MIT. Details of everything this project builds on are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## 13. Disclaimer

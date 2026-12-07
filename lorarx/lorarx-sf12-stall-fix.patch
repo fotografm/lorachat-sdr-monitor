@@ -1,0 +1,71 @@
+lorarx SF12 stall fix - patch against lorarx.c of 2026-09-25 from
+http://oe5dxl.hamspirit.at:8025/aprs/c/ (dxlAPRS by OE5DXL).
+Licence: GPL-2.0-or-later, the same as lorarx itself.
+Apply with:  patch lorarx.c < lorarx-sf12-stall-fix.patch
+
+--- lorarx.c	2026-12-06 09:33:17.061983484 +0100
++++ lorarx-fixAB.c	2026-12-06 09:50:52.807179445 +0100
+@@ -287,7 +287,7 @@
+ 
+ static char nofec;
+ 
+-static struct Complex iqbuf[8192];
++static struct Complex iqbuf[32768];
+ 
+ static pCB fftbufs[13];
+ 
+@@ -2675,19 +2675,19 @@
+             }
+          }
+          iqbuf[iqwrite] = sum;
+-         iqwrite = iqwrite+1UL&8191UL;
++         iqwrite = iqwrite+1UL&32767UL;
+          sampc += samprate;
+          frd += sampc>>24;
+          sampc = (uint32_t)((uint32_t)sampc&0xFFFFFFUL);
+       } while (frd+firlen<firwp);
+       if (outfiltered>=0L) {
+          /* debug out */
+-         if (iqwrite<w0) i0 = 8192UL-w0;
++         if (iqwrite<w0) i0 = 32768UL-w0;
+          else i0 = iqwrite-w0;
+          ph = (char *) &iqbuf[w0];
+          osi_WrBin(outfiltered, (char *)ph, 1000001u/1u, i0*sizeof(struct Complex));
+          if (iqwrite<w0 && iqwrite>0UL) {
+-            osi_WrBin(outfiltered, (char *)iqbuf, sizeof(struct Complex [8192])/1u, iqwrite*sizeof(struct Complex));
++            osi_WrBin(outfiltered, (char *)iqbuf, sizeof(struct Complex [32768])/1u, iqwrite*sizeof(struct Complex));
+          }
+       }
+       if (firwp>frd) {
+@@ -2705,17 +2705,17 @@
+ {
+    uint32_t i0;
+    uint32_t newsamps;
+-   newsamps = (iqwrite+8192UL)-*iqread&8191UL;
++   newsamps = (iqwrite+32768UL)-*iqread&32767UL;
+    if (newsamps<jump) return 0;
+-   *iqread = (*iqread+jump+8192UL)-((c_len-1)+1UL)&8191UL;
+-   if (*iqread+(c_len-1)+1UL>8192UL) {
++   *iqread = (*iqread+jump+32768UL)-((c_len-1)+1UL)&32767UL;
++   if (*iqread+(c_len-1)+1UL>32768UL) {
+       /* wraps around */
+-      i0 = 8192UL-*iqread;
++      i0 = 32768UL-*iqread;
+       X2C_MOVE((char *) &iqbuf[*iqread],(char *)c,i0*8UL);
+       if (i0<=c_len-1) X2C_MOVE((char *)iqbuf,(char *) &c[i0],(((c_len-1)+1UL)-i0)*8UL);
+    }
+    else X2C_MOVE((char *) &iqbuf[*iqread],(char *)c,((c_len-1)+1UL)*8UL);
+-   *iqread = *iqread+(c_len-1)+1UL&8191UL;
++   *iqread = *iqread+(c_len-1)+1UL&32767UL;
+    return 1;
+ } /* end getsamps() */
+ 
+@@ -2927,7 +2927,7 @@
+          /* 2 good rev chirps */
+          if (frame->lastsq>squelch(bins)) {
+             /* else use best of the 2 */
+-            fi = frame->lastbin;
++            fi = freqmod(frame->lastbin, (int32_t)blocksize);   /* FIX A */
+             sq = frame->lastsq;
+          }
+       }
